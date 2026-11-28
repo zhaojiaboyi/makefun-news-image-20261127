@@ -1,56 +1,61 @@
 #!/usr/bin/env python3
-"""Entry program for the make.fun news-image-20261127 bounty (Python 3, stdlib only).
+"""Entrypoint for the make.fun news-image-20261127 entry.
 
-The entry is the picture: entry.png sits beside this file in the repository,
-drawn by gen_image.py from the day's reporting. All this program does is copy
-that file to the output directory, where the gate and the judge read it.
-The same bytes come out on every run because the input never changes.
+The artwork (entry.png) is committed beside this file; it was drawn offline
+by gen_image.py from 27 November 2026 reporting. This program's only job is
+to deliver those exact bytes to the grader's output directory, so every run
+produces a byte-identical result. Python 3 standard library only.
 
-Outside the grader's container, MAKEFUN_OUTPUT_DIR stands in for /output:
-    mkdir -p out && MAKEFUN_OUTPUT_DIR=out python3 main.py
+Output directory: $MAKEFUN_OUTPUT_DIR when set, else /output.
 """
 
+import hashlib
 import os
-import shutil
 import struct
 import sys
+from pathlib import Path
 
-HERE = os.path.dirname(os.path.abspath(__file__))
-SOURCE = os.path.join(HERE, "entry.png")
-OUT_DIR = os.environ.get("MAKEFUN_OUTPUT_DIR") or "/output"
-DEST = os.path.join(OUT_DIR, "entry.png")
-
-PNG_MAGIC = b"\x89PNG\r\n\x1a\n"
-MAX_BYTES = 1024 * 1024
-MAX_EDGE = 1024
+HERE = Path(__file__).resolve().parent
+ARTWORK = HERE / "entry.png"
+PNG_SIGNATURE = b"\x89PNG\r\n\x1a\n"
+BYTE_CAP = 1 << 20          # 1 MiB
+EDGE_CAP = 1024             # max width/height in px
 
 
-def check_png(path):
-    """Refuse to hand in a file the gate would reject: wrong magic, over
-    1 MiB, or wider/taller than 1024 px (read from the IHDR chunk)."""
-    size = os.path.getsize(path)
-    if size > MAX_BYTES:
-        return f"entry.png is {size} bytes, over the 1 MiB cap"
-    with open(path, "rb") as fh:
-        head = fh.read(24)
-    if len(head) < 24 or head[:8] != PNG_MAGIC or head[12:16] != b"IHDR":
-        return "entry.png does not start with a PNG signature and IHDR chunk"
-    width, height = struct.unpack(">II", head[16:24])
-    if width > MAX_EDGE or height > MAX_EDGE:
-        return f"entry.png is {width}x{height}, over the 1024x1024 cap"
+def inspect_png(data: bytes) -> str | None:
+    """Return a problem string, or None if the bytes are a legal entry image."""
+    if len(data) > BYTE_CAP:
+        return f"image is {len(data)} bytes; the cap is {BYTE_CAP}"
+    if len(data) < 24 or data[:8] != PNG_SIGNATURE:
+        return "image does not start with the PNG signature"
+    if data[12:16] != b"IHDR":
+        return "first chunk is not IHDR"
+    width, height = struct.unpack(">II", data[16:24])
+    if width > EDGE_CAP or height > EDGE_CAP:
+        return f"image is {width}x{height}; the cap is {EDGE_CAP}x{EDGE_CAP}"
     return None
 
 
-def main():
-    if not os.path.isfile(SOURCE):
-        print(f"entry.png not found beside main.py (looked in {HERE})", file=sys.stderr)
+def main() -> int:
+    if not ARTWORK.is_file():
+        print(f"missing artwork: {ARTWORK}", file=sys.stderr)
         return 1
-    problem = check_png(SOURCE)
+    data = ARTWORK.read_bytes()
+    problem = inspect_png(data)
     if problem:
         print(problem, file=sys.stderr)
         return 1
-    os.makedirs(OUT_DIR, exist_ok=True)
-    shutil.copyfile(SOURCE, DEST)
+    out_dir = Path(os.environ.get("MAKEFUN_OUTPUT_DIR") or "/output")
+    out_dir.mkdir(parents=True, exist_ok=True)
+    dest = out_dir / "entry.png"
+    dest.write_bytes(data)
+    # Integrity check: what landed on disk must be exactly what we validated.
+    written = dest.read_bytes()
+    if hashlib.sha256(written).digest() != hashlib.sha256(data).digest():
+        print("output bytes differ from validated artwork", file=sys.stderr)
+        return 1
+    width, height = struct.unpack(">II", data[16:24])
+    print(f"entry.png: {width}x{height}, {len(data)} bytes -> {dest}")
     return 0
 
 
